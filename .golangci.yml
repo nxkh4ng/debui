@@ -1,0 +1,26 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - fatcontext
+    - gocognit
+    - gocritic
+    - errorlint
+    - prealloc
+    - perfsprint
+    - sloglint
+
+  settings:
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+
+formatters:
+  enable:
+    - gofumpt
+    - golines
+    - goimports
