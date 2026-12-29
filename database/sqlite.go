@@ -27,6 +27,10 @@ func openSQLite(ctx context.Context, dsn string) (*sqlite, error) {
 	return &sqlite{db: db}, nil
 }
 
+func (s *sqlite) PingContext(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}
+
 func (s *sqlite) Close() error {
 	return s.db.Close()
 }
