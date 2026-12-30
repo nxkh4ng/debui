@@ -12,8 +12,14 @@ import (
 )
 
 type fakeDB struct {
-	pingErr error
-	gotCtx  context.Context
+	pingErr  error
+	tables   []string
+	tableErr error
+	gotCtx   context.Context
+}
+
+func (f *fakeDB) ListAllTables(ctx context.Context) ([]string, error) {
+	return f.tables, f.tableErr
 }
 
 func (f *fakeDB) PingContext(ctx context.Context) error {
@@ -53,7 +59,7 @@ func TestLiveness(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
 			}
-			if got, want := rec.Body.String(), "alive\n"; got != want {
+			if got, want := rec.Body.String(), `"alive"`; got != want {
 				t.Errorf("body = %q, want %q", got, want)
 			}
 		})
@@ -75,20 +81,20 @@ func TestReadiness(t *testing.T) {
 		{
 			name:       "ready",
 			wantStatus: http.StatusOK,
-			wantBody:   "ready\n",
+			wantBody:   `"ready"`,
 		},
 		{
 			name:       "db error",
 			pingErr:    errPing,
 			wantStatus: http.StatusServiceUnavailable,
-			wantBody:   "db unavailable\n",
+			wantBody:   `{"error":"db unavailable"}`,
 		},
 		{
 			name:       "canceled request context",
 			pingErr:    context.Canceled,
 			cancelCtx:  true,
 			wantStatus: http.StatusServiceUnavailable,
-			wantBody:   "db unavailable\n",
+			wantBody:   `{"error":"db unavailable"}`,
 		},
 	}
 
@@ -116,7 +122,7 @@ func TestReadiness(t *testing.T) {
 			if body != tt.wantBody {
 				t.Errorf("body = %q, want %q", body, tt.wantBody)
 			}
-			if strings.Contains(body, errPing.Error()) {
+			if tt.pingErr != nil && strings.Contains(body, tt.pingErr.Error()) {
 				t.Errorf("body leaked internal error: %q", body)
 			}
 			if db.gotCtx == nil {
@@ -132,7 +138,31 @@ func TestReadiness(t *testing.T) {
 	}
 }
 
+func TestWriteJSONMarshalError(t *testing.T) {
+	t.Parallel()
+
+	rec := httptest.NewRecorder()
+
+	writeJSON(rec, make(chan int), http.StatusOK)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+	if got, want := rec.Header().Get("Content-Type"), "text/plain; charset=utf-8"; got != want {
+		t.Errorf("Content-Type = %q, want %q", got, want)
+	}
+	body := rec.Body.String()
+	if got, want := body, "failed to encode json\n"; got != want {
+		t.Errorf("body = %q, want %q", got, want)
+	}
+	if strings.Contains(body, "chan") || strings.Contains(body, "unsupported") {
+		t.Errorf("body leaked marshal error: %q", body)
+	}
+}
+
 type blockingDB struct{}
+
+func (blockingDB) ListAllTables(context.Context) ([]string, error) { return nil, nil }
 
 func (blockingDB) PingContext(ctx context.Context) error {
 	<-ctx.Done()
@@ -152,14 +182,13 @@ func TestReadinessTimeout(t *testing.T) {
 			Readiness(blockingDB{})(rec, req)
 		}()
 
-		// Fake clock: 3s trôi qua tức thì, timeout 2s của handler kích hoạt.
 		synctest.Sleep(3 * time.Second)
 		<-done
 
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
 		}
-		if got, want := rec.Body.String(), "db unavailable\n"; got != want {
+		if got, want := rec.Body.String(), `{"error":"db unavailable"}`; got != want {
 			t.Errorf("body = %q, want %q", got, want)
 		}
 	})

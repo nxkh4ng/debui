@@ -8,6 +8,7 @@ import (
 var ErrDBNotSupport = errors.New("db not supported")
 
 type DB interface {
+	ListAllTables(ctx context.Context) ([]string, error)
 	PingContext(ctx context.Context) error
 	Close() error
 }

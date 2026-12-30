@@ -1,0 +1,22 @@
+version: "3"
+
+tasks:
+  verify:
+    desc: "vet, fix, fmt, lint, test"
+    cmds:
+      - go vet ./...
+      - go fix -diff ./...
+      - golangci-lint fmt --diff
+      - golangci-lint run
+      - go test -race -count=1 ./...
+
+  coverage:
+    desc: "run test with coverage and generate HTML report"
+    cmds:
+      - go test -race -count=1 -covermode=atomic -coverprofile=out/coverage.out ./...
+      - go tool cover -func=out/coverage.out
+      - go tool cover -html=out/coverage.out -o out/coverage.html
+
+  build:
+    desc: "no cgo build"
+    cmd: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o out/debui

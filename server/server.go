@@ -20,6 +20,8 @@ func New(addr string, db database.DB) *Server {
 	mux.HandleFunc("GET /livez", api.Liveness())
 	mux.HandleFunc("GET /readyz", api.Readiness(db))
 
+	mux.HandleFunc("GET /api/tables", api.Tables(db))
+
 	return &Server{
 		srv: &http.Server{
 			Addr:    addr,

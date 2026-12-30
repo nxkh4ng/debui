@@ -7,16 +7,24 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
 
 type fakeDB struct {
-	pingErr error
+	pingErr   error
+	tables    []string
+	tablesErr error
+}
+
+func (f fakeDB) ListAllTables(context.Context) ([]string, error) {
+	return f.tables, f.tablesErr
 }
 
 func (f fakeDB) PingContext(context.Context) error { return f.pingErr }
-func (fakeDB) Close() error                        { return nil }
+
+func (fakeDB) Close() error { return nil }
 
 func TestNewRoutes(t *testing.T) {
 	t.Parallel()
@@ -36,14 +44,14 @@ func TestNewRoutes(t *testing.T) {
 			method:     http.MethodGet,
 			path:       "/livez",
 			wantStatus: http.StatusOK,
-			wantBody:   "alive\n",
+			wantBody:   `"alive"`,
 		},
 		{
 			name:       "readiness ok",
 			method:     http.MethodGet,
 			path:       "/readyz",
 			wantStatus: http.StatusOK,
-			wantBody:   "ready\n",
+			wantBody:   `"ready"`,
 		},
 		{
 			name:       "readiness db down",
@@ -51,7 +59,23 @@ func TestNewRoutes(t *testing.T) {
 			path:       "/readyz",
 			db:         fakeDB{pingErr: dbErr},
 			wantStatus: http.StatusServiceUnavailable,
-			wantBody:   "db unavailable\n",
+			wantBody:   `{"error":"db unavailable"}`,
+		},
+		{
+			name:       "tables ok",
+			method:     http.MethodGet,
+			path:       "/api/tables",
+			db:         fakeDB{tables: []string{"products", "settings", "users"}},
+			wantStatus: http.StatusOK,
+			wantBody:   `["products","settings","users"]`,
+		},
+		{
+			name:       "tables db down",
+			method:     http.MethodGet,
+			path:       "/api/tables",
+			db:         fakeDB{tablesErr: dbErr},
+			wantStatus: http.StatusInternalServerError,
+			wantBody:   `{"error":"failed to list tables"}`,
 		},
 		{
 			name:       "method not allowed",
@@ -81,8 +105,13 @@ func TestNewRoutes(t *testing.T) {
 				t.Errorf("status = %d, want %d", rec.Code, tt.wantStatus)
 			}
 			if tt.wantBody != "" {
-				if got := rec.Body.String(); got != tt.wantBody {
+				got := rec.Body.String()
+				if got != tt.wantBody {
 					t.Errorf("body = %q, want %q", got, tt.wantBody)
+				}
+				if (tt.db.pingErr != nil || tt.db.tablesErr != nil) &&
+					strings.Contains(got, dbErr.Error()) {
+					t.Errorf("body leaked internal error: %q", got)
 				}
 			}
 		})
