@@ -9,13 +9,23 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/nxkh4ng/debui/database"
 )
 
 type fakeDB struct {
-	pingErr  error
-	tables   []string
-	tableErr error
-	gotCtx   context.Context
+	pingErr   error
+	tables    []string
+	tableErr  error
+	schema    database.TableSchema
+	schemaErr error
+	gotCtx    context.Context
+	gotTable  string
+}
+
+func (f *fakeDB) GetTableSchema(_ context.Context, table string) (database.TableSchema, error) {
+	f.gotTable = table
+	return f.schema, f.schemaErr
 }
 
 func (f *fakeDB) ListAllTables(ctx context.Context) ([]string, error) {
@@ -162,14 +172,22 @@ func TestWriteJSONMarshalError(t *testing.T) {
 
 type blockingDB struct{}
 
-func (blockingDB) ListAllTables(context.Context) ([]string, error) { return nil, nil }
+func (blockingDB) GetTableSchema(context.Context, string) (database.TableSchema, error) {
+	return database.TableSchema{}, nil
+}
+
+func (blockingDB) ListAllTables(context.Context) ([]string, error) {
+	return nil, nil
+}
 
 func (blockingDB) PingContext(ctx context.Context) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
 
-func (blockingDB) Close() error { return nil }
+func (blockingDB) Close() error {
+	return nil
+}
 
 func TestReadinessTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

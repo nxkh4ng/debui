@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	_ "modernc.org/sqlite"
 )
@@ -28,10 +29,10 @@ func openSQLite(ctx context.Context, dsn string) (*sqlite, error) {
 }
 
 func (s *sqlite) ListAllTables(ctx context.Context) ([]string, error) {
-	const query = `select name from sqlite_master
-	where type = 'table'
-	and name not glob 'sqlite_*'
-	order by name`
+	const query = `SELECT name FROM sqlite_master
+		WHERE type = 'table'
+		AND name NOT GLOB 'sqlite_*'
+		ORDER BY name`
 
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
@@ -55,10 +56,85 @@ func (s *sqlite) ListAllTables(ctx context.Context) ([]string, error) {
 	return tables, nil
 }
 
+func (s *sqlite) GetTableSchema(ctx context.Context, table string) (TableSchema, error) {
+	name, err := s.findTableName(ctx, table)
+	if err != nil {
+		return TableSchema{}, err
+	}
+
+	query := "PRAGMA main.table_xinfo(" + wrapNameWithQuote(name) + ")"
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return TableSchema{}, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	columns := make([]Column, 0)
+
+	for rows.Next() {
+		var (
+			cid              int
+			colName, colType string
+			notNull          int
+			dflt             sql.NullString
+			pk, hidden       int
+		)
+
+		if err := rows.Scan(
+			&cid,
+			&colName, &colType,
+			&notNull,
+			&dflt,
+			&pk, &hidden,
+		); err != nil {
+			return TableSchema{}, err
+		}
+
+		col := Column{
+			Name:    colName,
+			Type:    colType,
+			NotNull: notNull != 0,
+			PK:      pk,
+		}
+		if dflt.Valid {
+			col.Default = new(dflt.String)
+		}
+
+		columns = append(columns, col)
+	}
+	if err := rows.Err(); err != nil {
+		return TableSchema{}, err
+	}
+
+	return TableSchema{
+		Name:    name,
+		Columns: columns,
+	}, nil
+}
+
 func (s *sqlite) PingContext(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
 
 func (s *sqlite) Close() error {
 	return s.db.Close()
+}
+
+func (s *sqlite) findTableName(ctx context.Context, table string) (string, error) {
+	const query = `SELECT name FROM main.sqlite_master
+		WHERE type = 'table'
+		AND name = ? COLLATE NOCASE
+		AND name NOT GLOB 'sqlite_*'`
+
+	var name string
+	err := s.db.QueryRowContext(ctx, query, table).Scan(&name)
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", ErrTableNotFound
+	case err != nil:
+		return "", err
+	default:
+		return name, nil
+	}
 }

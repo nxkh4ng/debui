@@ -21,6 +21,7 @@ func New(addr string, db database.DB) *Server {
 	mux.HandleFunc("GET /readyz", api.Readiness(db))
 
 	mux.HandleFunc("GET /api/tables", api.Tables(db))
+	mux.HandleFunc("GET /api/tables/{table}/schema", api.TableSchema(db))
 
 	return &Server{
 		srv: &http.Server{

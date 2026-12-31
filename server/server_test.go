@@ -10,21 +10,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nxkh4ng/debui/database"
 )
 
 type fakeDB struct {
 	pingErr   error
 	tables    []string
 	tablesErr error
+	schema    database.TableSchema
+	schemaErr error
+	gotTable  *string
 }
 
-func (f fakeDB) ListAllTables(context.Context) ([]string, error) {
+func (f *fakeDB) GetTableSchema(_ context.Context, table string) (database.TableSchema, error) {
+	if f.gotTable != nil {
+		*f.gotTable = table
+	}
+	return f.schema, f.schemaErr
+}
+
+func (f *fakeDB) ListAllTables(context.Context) ([]string, error) {
 	return f.tables, f.tablesErr
 }
 
-func (f fakeDB) PingContext(context.Context) error { return f.pingErr }
+func (f *fakeDB) PingContext(context.Context) error {
+	return f.pingErr
+}
 
-func (fakeDB) Close() error { return nil }
+func (*fakeDB) Close() error {
+	return nil
+}
 
 func TestNewRoutes(t *testing.T) {
 	t.Parallel()
@@ -89,13 +105,45 @@ func TestNewRoutes(t *testing.T) {
 			path:       "/unknown",
 			wantStatus: http.StatusNotFound,
 		},
+		{
+			name:   "table schema ok",
+			method: http.MethodGet,
+			path:   "/api/tables/users/schema",
+			db: fakeDB{
+				schema: database.TableSchema{
+					Name: "users",
+					Columns: []database.Column{
+						{Name: "id", Type: "INTEGER", PK: 1},
+						{Name: "name", Type: "TEXT", NotNull: true},
+					},
+				},
+			},
+			wantStatus: http.StatusOK,
+			wantBody:   `{"name":"users","columns":[{"name":"id","type":"INTEGER","not_null":false,"default":null,"pk":1},{"name":"name","type":"TEXT","not_null":true,"default":null,"pk":0}]}`,
+		},
+		{
+			name:       "table schema not found",
+			method:     http.MethodGet,
+			path:       "/api/tables/missing/schema",
+			db:         fakeDB{schemaErr: database.ErrTableNotFound},
+			wantStatus: http.StatusNotFound,
+			wantBody:   `{"error":"table not found"}`,
+		},
+		{
+			name:       "table schema db down",
+			method:     http.MethodGet,
+			path:       "/api/tables/users/schema",
+			db:         fakeDB{schemaErr: dbErr},
+			wantStatus: http.StatusInternalServerError,
+			wantBody:   `{"error":"failed to get table schema"}`,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			s := New("", tt.db)
+			s := New("", &tt.db)
 			req := httptest.NewRequest(tt.method, tt.path, http.NoBody)
 			rec := httptest.NewRecorder()
 
@@ -109,7 +157,7 @@ func TestNewRoutes(t *testing.T) {
 				if got != tt.wantBody {
 					t.Errorf("body = %q, want %q", got, tt.wantBody)
 				}
-				if (tt.db.pingErr != nil || tt.db.tablesErr != nil) &&
+				if (tt.db.pingErr != nil || tt.db.tablesErr != nil || tt.db.schemaErr != nil) &&
 					strings.Contains(got, dbErr.Error()) {
 					t.Errorf("body leaked internal error: %q", got)
 				}
@@ -125,7 +173,7 @@ func TestRunAndShutdownGraceful(t *testing.T) {
 	release := make(chan struct{})
 	shutdownStarted := make(chan struct{})
 
-	s := New("127.0.0.1:0", fakeDB{})
+	s := New("127.0.0.1:0", &fakeDB{})
 	s.srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-release
@@ -196,7 +244,7 @@ func TestRunAndShutdownTimeout(t *testing.T) {
 	release := make(chan struct{})
 	handlerDone := make(chan struct{})
 
-	s := New("127.0.0.1:0", fakeDB{})
+	s := New("127.0.0.1:0", &fakeDB{})
 	s.srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-release
@@ -253,7 +301,7 @@ func TestRunAndShutdownListenError(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
-	s := New(ln.Addr().String(), fakeDB{})
+	s := New(ln.Addr().String(), &fakeDB{})
 	if err := s.RunAndShutdown(t.Context(), time.Second); err == nil {
 		t.Fatal("RunAndShutdown() error = nil, want listen error")
 	}
@@ -262,7 +310,7 @@ func TestRunAndShutdownListenError(t *testing.T) {
 func TestRunAndShutdownServeError(t *testing.T) {
 	t.Parallel()
 
-	s := New("127.0.0.1:0", fakeDB{})
+	s := New("127.0.0.1:0", &fakeDB{})
 	lnCh := make(chan net.Listener, 1)
 	s.srv.BaseContext = func(ln net.Listener) context.Context {
 		lnCh <- ln
@@ -287,5 +335,32 @@ func TestRunAndShutdownServeError(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunAndShutdown did not return after serve error")
+	}
+}
+
+func TestNewRoutesTableSchemaPathValue(t *testing.T) {
+	t.Parallel()
+
+	var gotTable string
+	s := New("", &fakeDB{
+		gotTable: &gotTable,
+		schema: database.TableSchema{
+			Name: "users",
+			Columns: []database.Column{
+				{Name: "id", Type: "INTEGER", PK: 1},
+			},
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tables/users/schema", http.NoBody)
+	rec := httptest.NewRecorder()
+
+	s.srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if gotTable != "users" {
+		t.Errorf("GetTableSchema() table = %q, want %q", gotTable, "users")
 	}
 }

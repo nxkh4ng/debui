@@ -31,3 +31,29 @@ func TestNewUnsupportedDriver(t *testing.T) {
 		})
 	}
 }
+
+func TestWrapNameWithQuote(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "simple", in: "users", want: `"users"`},
+		{name: "space", in: "user data", want: `"user data"`},
+		{name: "double quote", in: `user"data`, want: `"user""data"`},
+		{name: "empty", in: "", want: `""`},
+		{name: "already quoted", in: `"users"`, want: `"""users"""`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := wrapNameWithQuote(tt.in); got != tt.want {
+				t.Errorf("wrapNameWithQuote(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
