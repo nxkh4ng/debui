@@ -20,7 +20,24 @@ type fakeDB struct {
 	tablesErr error
 	schema    database.TableSchema
 	schemaErr error
+	rows      database.TableRows
+	rowsErr   error
 	gotTable  *string
+	gotLimit  *int
+}
+
+func (f *fakeDB) GetTableRows(
+	_ context.Context,
+	table string,
+	limit int,
+) (database.TableRows, error) {
+	if f.gotTable != nil {
+		*f.gotTable = table
+	}
+	if f.gotLimit != nil {
+		*f.gotLimit = limit
+	}
+	return f.rows, f.rowsErr
 }
 
 func (f *fakeDB) GetTableSchema(_ context.Context, table string) (database.TableSchema, error) {
@@ -137,6 +154,42 @@ func TestNewRoutes(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 			wantBody:   `{"error":"failed to get table schema"}`,
 		},
+		{
+			name:   "table rows ok",
+			method: http.MethodGet,
+			path:   "/api/tables/users/rows",
+			db: fakeDB{
+				rows: database.TableRows{
+					Columns: []string{"id", "name"},
+					Rows:    [][]any{{int64(1), "Alice"}, {int64(2), nil}},
+				},
+			},
+			wantStatus: http.StatusOK,
+			wantBody:   `{"columns":["id","name"],"rows":[[1,"Alice"],[2,null]]}`,
+		},
+		{
+			name:       "table rows not found",
+			method:     http.MethodGet,
+			path:       "/api/tables/missing/rows",
+			db:         fakeDB{rowsErr: database.ErrTableNotFound},
+			wantStatus: http.StatusNotFound,
+			wantBody:   `{"error":"table not found"}`,
+		},
+		{
+			name:       "table rows db down",
+			method:     http.MethodGet,
+			path:       "/api/tables/users/rows",
+			db:         fakeDB{rowsErr: dbErr},
+			wantStatus: http.StatusInternalServerError,
+			wantBody:   `{"error":"failed to get table rows"}`,
+		},
+		{
+			name:       "table rows invalid limit",
+			method:     http.MethodGet,
+			path:       "/api/tables/users/rows?limit=0",
+			wantStatus: http.StatusBadRequest,
+			wantBody:   `{"error":"invalid limit"}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -157,7 +210,7 @@ func TestNewRoutes(t *testing.T) {
 				if got != tt.wantBody {
 					t.Errorf("body = %q, want %q", got, tt.wantBody)
 				}
-				if (tt.db.pingErr != nil || tt.db.tablesErr != nil || tt.db.schemaErr != nil) &&
+				if (tt.db.pingErr != nil || tt.db.tablesErr != nil || tt.db.schemaErr != nil || tt.db.rowsErr != nil) &&
 					strings.Contains(got, dbErr.Error()) {
 					t.Errorf("body leaked internal error: %q", got)
 				}
@@ -362,5 +415,35 @@ func TestNewRoutesTableSchemaPathValue(t *testing.T) {
 	}
 	if gotTable != "users" {
 		t.Errorf("GetTableSchema() table = %q, want %q", gotTable, "users")
+	}
+}
+
+func TestNewRoutesTableRowsPathValue(t *testing.T) {
+	t.Parallel()
+
+	var gotTable string
+	var gotLimit int
+	s := New("", &fakeDB{
+		gotTable: &gotTable,
+		gotLimit: &gotLimit,
+		rows: database.TableRows{
+			Columns: []string{"id", "name"},
+			Rows:    [][]any{{int64(1), "Alice"}},
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tables/users/rows?limit=5", http.NoBody)
+	rec := httptest.NewRecorder()
+
+	s.srv.Handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if gotTable != "users" {
+		t.Errorf("GetTableRows() table = %q, want %q", gotTable, "users")
+	}
+	if gotLimit != 5 {
+		t.Errorf("GetTableRows() limit = %d, want %d", gotLimit, 5)
 	}
 }

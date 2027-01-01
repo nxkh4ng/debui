@@ -112,6 +112,45 @@ func (s *sqlite) GetTableSchema(ctx context.Context, table string) (TableSchema,
 	}, nil
 }
 
+func (s *sqlite) GetTableRows(ctx context.Context, table string, limit int) (TableRows, error) {
+	name, err := s.findTableName(ctx, table)
+	if err != nil {
+		return TableRows{}, err
+	}
+
+	query := "SELECT * FROM " + wrapNameWithQuote(name) + " LIMIT ?"
+	rows, err := s.db.QueryContext(ctx, query, limit)
+	if err != nil {
+		return TableRows{}, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return TableRows{}, err
+	}
+
+	dests := make([]any, len(columns))
+	out := make([][]any, 0)
+	for rows.Next() {
+		row := make([]any, len(columns))
+		for i := range row {
+			dests[i] = &row[i]
+		}
+
+		if err := rows.Scan(dests...); err != nil {
+			return TableRows{}, err
+		}
+
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return TableRows{}, err
+	}
+
+	return TableRows{Columns: columns, Rows: out}, nil
+}
+
 func (s *sqlite) PingContext(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }

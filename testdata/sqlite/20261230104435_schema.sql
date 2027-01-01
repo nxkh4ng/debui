@@ -31,6 +31,18 @@ BEGIN
 END;
 -- +goose StatementEnd
 
+INSERT INTO products (id, sku) VALUES
+    (1, 'SKU-001'),
+    (2, 'SKU-002');
+
+INSERT INTO users (id, name) VALUES
+    (1, 'Alice'),
+    (2, 'Bob');
+
+INSERT INTO settings (key, value) VALUES
+    ('theme', 'dark'),
+    ('language', NULL);
+
 -- +goose Down
 DROP VIEW IF EXISTS active_users;
 DROP TABLE IF EXISTS settings;

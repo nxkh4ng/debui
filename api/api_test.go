@@ -19,8 +19,21 @@ type fakeDB struct {
 	tableErr  error
 	schema    database.TableSchema
 	schemaErr error
+	rows      database.TableRows
+	rowsErr   error
 	gotCtx    context.Context
 	gotTable  string
+	gotLimit  int
+}
+
+func (f *fakeDB) GetTableRows(
+	_ context.Context,
+	table string,
+	limit int,
+) (database.TableRows, error) {
+	f.gotTable = table
+	f.gotLimit = limit
+	return f.rows, f.rowsErr
 }
 
 func (f *fakeDB) GetTableSchema(_ context.Context, table string) (database.TableSchema, error) {
@@ -171,6 +184,10 @@ func TestWriteJSONMarshalError(t *testing.T) {
 }
 
 type blockingDB struct{}
+
+func (blockingDB) GetTableRows(context.Context, string, int) (database.TableRows, error) {
+	return database.TableRows{}, nil
+}
 
 func (blockingDB) GetTableSchema(context.Context, string) (database.TableSchema, error) {
 	return database.TableSchema{}, nil

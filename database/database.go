@@ -24,9 +24,15 @@ type TableSchema struct {
 	Columns []Column `json:"columns"`
 }
 
+type TableRows struct {
+	Columns []string `json:"columns"`
+	Rows    [][]any  `json:"rows"`
+}
+
 type DB interface {
 	ListAllTables(ctx context.Context) ([]string, error)
 	GetTableSchema(ctx context.Context, table string) (TableSchema, error)
+	GetTableRows(ctx context.Context, table string, limit int) (TableRows, error)
 	PingContext(ctx context.Context) error
 	Close() error
 }
