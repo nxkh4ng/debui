@@ -9,6 +9,9 @@ import (
 func Tables(db database.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tables, err := db.ListAllTables(r.Context())
+		if writeContextError(w, err) {
+			return
+		}
 		if err != nil {
 			writeError(w, "failed to list tables", http.StatusInternalServerError)
 			return

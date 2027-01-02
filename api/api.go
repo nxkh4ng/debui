@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"time"
 
@@ -47,4 +48,22 @@ type errorResponse struct {
 
 func writeError(w http.ResponseWriter, msg string, statusCode int) {
 	writeJSON(w, errorResponse{Error: msg}, statusCode)
+}
+
+// statusClientClosedRequest is the de facto nginx convention
+// for a request canceled by the client.
+// net/http has no constant for this.
+const statusClientClosedRequest = 499
+
+func writeContextError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, "query timeout", http.StatusGatewayTimeout)
+		return true
+	case errors.Is(err, context.Canceled):
+		writeError(w, "request canceled", statusClientClosedRequest)
+		return true
+	default:
+		return false
+	}
 }

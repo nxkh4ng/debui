@@ -244,7 +244,8 @@ func TestRunAndShutdownGraceful(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- s.RunAndShutdown(ctx, 5*time.Second) }()
+	s.shutdownTimeout = 5 * time.Second
+	go func() { done <- s.RunAndShutdown(ctx) }()
 
 	addr := <-addrCh
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -314,7 +315,8 @@ func TestRunAndShutdownTimeout(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- s.RunAndShutdown(ctx, 20*time.Millisecond) }()
+	s.shutdownTimeout = 20 * time.Millisecond
+	go func() { done <- s.RunAndShutdown(ctx) }()
 
 	addr := <-addrCh
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -355,7 +357,8 @@ func TestRunAndShutdownListenError(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 
 	s := New(ln.Addr().String(), &fakeDB{})
-	if err := s.RunAndShutdown(t.Context(), time.Second); err == nil {
+	s.shutdownTimeout = time.Second
+	if err := s.RunAndShutdown(t.Context()); err == nil {
 		t.Fatal("RunAndShutdown() error = nil, want listen error")
 	}
 }
@@ -374,7 +377,8 @@ func TestRunAndShutdownServeError(t *testing.T) {
 	defer cancel()
 
 	done := make(chan error, 1)
-	go func() { done <- s.RunAndShutdown(ctx, time.Second) }()
+	s.shutdownTimeout = time.Second
+	go func() { done <- s.RunAndShutdown(ctx) }()
 
 	ln := <-lnCh
 	if err := ln.Close(); err != nil {

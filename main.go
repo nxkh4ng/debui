@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	dbTimeout       = 15 * time.Second
-	shutdownTimeout = 30 * time.Second
+	dbTimeout = 15 * time.Second
 )
 
 func main() {
@@ -58,7 +57,7 @@ func run() int {
 	srv := server.New(addr, db)
 	slog.Info("debui: server listen on", "addr", addr)
 
-	if err := srv.RunAndShutdown(srvCtx, shutdownTimeout); err != nil {
+	if err := srv.RunAndShutdown(srvCtx); err != nil {
 		slog.Error("debui: server failed", "error", err)
 		return 1
 	}

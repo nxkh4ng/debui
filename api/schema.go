@@ -16,6 +16,9 @@ func TableSchema(db database.DB) http.HandlerFunc {
 			writeError(w, "table not found", http.StatusNotFound)
 			return
 		}
+		if writeContextError(w, err) {
+			return
+		}
 		if err != nil {
 			writeError(w, "failed to get table schema", http.StatusInternalServerError)
 			return
