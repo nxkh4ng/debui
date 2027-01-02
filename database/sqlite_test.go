@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -814,4 +815,262 @@ func rowsEqual(got, want [][]any) bool {
 	}
 
 	return reflect.DeepEqual(sortRows(got), sortRows(want))
+}
+
+func TestNormalizeDSN(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		raw      string
+		wantBase string
+		wantQ    url.Values
+	}{
+		{
+			name:     "plain path",
+			raw:      "./dev.db",
+			wantBase: "./dev.db",
+			wantQ:    url.Values{"_busy_timeout": {"5000"}},
+		},
+		{
+			name:     "memory",
+			raw:      ":memory:",
+			wantBase: ":memory:",
+			wantQ:    url.Values{"_busy_timeout": {"5000"}},
+		},
+		{
+			name:     "file URI keeps existing params",
+			raw:      "file:./dev.db?mode=ro&cache=shared",
+			wantBase: "file:./dev.db",
+			wantQ: url.Values{
+				"_busy_timeout": {"5000"},
+				"mode":          {"ro"},
+				"cache":         {"shared"},
+			},
+		},
+		{
+			name:     "keeps _busy_timeout",
+			raw:      "./dev.db?_busy_timeout=1000",
+			wantBase: "./dev.db",
+			wantQ:    url.Values{"_busy_timeout": {"1000"}},
+		},
+		{
+			name:     "keeps _timeout alias",
+			raw:      "./dev.db?_timeout=1000",
+			wantBase: "./dev.db",
+			wantQ:    url.Values{"_timeout": {"1000"}},
+		},
+		{
+			name:     "keeps _pragma busy_timeout",
+			raw:      "file:./dev.db?_pragma=busy_timeout(1000)",
+			wantBase: "file:./dev.db",
+			wantQ:    url.Values{"_pragma": {"busy_timeout(1000)"}},
+		},
+		{
+			name:     "unrelated pragma still gets default",
+			raw:      "./dev.db?_pragma=foreign_keys(1)",
+			wantBase: "./dev.db",
+			wantQ: url.Values{
+				"_pragma":       {"foreign_keys(1)"},
+				"_busy_timeout": {"5000"},
+			},
+		},
+		{
+			name:     "empty query string",
+			raw:      "./dev.db?",
+			wantBase: "./dev.db",
+			wantQ:    url.Values{"_busy_timeout": {"5000"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := normalizeDSN(tt.raw)
+			if err != nil {
+				t.Fatalf("normalizeDSN() unexpected error: %v", err)
+			}
+			gotBase, gotQ := mustParseDSN(t, got)
+			if gotBase != tt.wantBase {
+				t.Errorf("base = %q, want %q", gotBase, tt.wantBase)
+			}
+			if !reflect.DeepEqual(gotQ, tt.wantQ) {
+				t.Errorf("query = %v, want %v", gotQ, tt.wantQ)
+			}
+		})
+	}
+
+	errorTests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty", raw: ""},
+		{name: "missing base", raw: "?mode=ro"},
+		{name: "invalid query", raw: "file:./dev.db?%zz"},
+	}
+	for _, tt := range errorTests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if _, err := normalizeDSN(tt.raw); err == nil {
+				t.Fatal("normalizeDSN() error = nil, want non-nil")
+			}
+		})
+	}
+}
+
+func mustParseDSN(t *testing.T, dsn string) (string, url.Values) {
+	t.Helper()
+	base, raw, ok := strings.Cut(dsn, "?")
+	if !ok {
+		t.Fatalf("dsn %q has no query", dsn)
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		t.Fatalf("parse query of %q: %v", dsn, err)
+	}
+	return base, q
+}
+
+func TestHasBusyTimeout(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		q    url.Values
+		want bool
+	}{
+		{
+			name: "empty",
+			q:    url.Values{},
+			want: false,
+		},
+		{
+			name: "shorthand",
+			q:    url.Values{"_busy_timeout": {"1000"}},
+			want: true,
+		},
+		{
+			name: "alias",
+			q:    url.Values{"_timeout": {"1000"}},
+			want: true,
+		},
+		{
+			name: "pragma paren",
+			q:    url.Values{"_pragma": {"busy_timeout(1000)"}},
+			want: true,
+		},
+		{
+			name: "pragma equals",
+			q:    url.Values{"_pragma": {"busy_timeout=1000"}},
+			want: true,
+		},
+		{
+			name: "pragma case and space",
+			q:    url.Values{"_pragma": {"BUSY_TIMEOUT (1000)"}},
+			want: true,
+		},
+		{
+			name: "other pragma",
+			q:    url.Values{"_pragma": {"foreign_keys(1)"}},
+			want: false,
+		},
+		{
+			name: "second pragma",
+			q:    url.Values{"_pragma": {"foreign_keys(1)", "busy_timeout(1000)"}},
+			want: true,
+		},
+		{
+			name: "empty value",
+			q:    url.Values{"_busy_timeout": {""}},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := hasBusyTimeout(tt.q); got != tt.want {
+				t.Errorf("hasBusyTimeout(%v) = %v, want %v", tt.q, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenSQLiteBusyTimeout(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dsn  string
+		want int
+	}{
+		{name: "default", dsn: ":memory:", want: 5000},
+		{name: "user override", dsn: ":memory:?_busy_timeout=1234", want: 1234},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, err := openSQLite(t.Context(), tt.dsn)
+			if err != nil {
+				t.Fatalf("openSQLite() unexpected error: %v", err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+
+			var got int
+			if err := s.db.QueryRowContext(
+				t.Context(), "PRAGMA busy_timeout",
+			).Scan(&got); err != nil {
+				t.Fatalf("query busy_timeout: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("PRAGMA busy_timeout = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenSQLiteMaxOpenConns(t *testing.T) {
+	t.Parallel()
+
+	s, err := openSQLite(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatalf("openSQLite() unexpected error: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	if got := s.db.Stats().MaxOpenConnections; got != maxOpenConns {
+		t.Errorf("MaxOpenConnections = %d, want %d", got, maxOpenConns)
+	}
+}
+
+func TestOpenSQLiteInvalidDSN(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		dsn  string
+	}{
+		{name: "empty", dsn: ""},
+		{name: "missing base", dsn: "?mode=ro"},
+		{name: "invalid query", dsn: ":memory:?%zz"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, err := openSQLite(t.Context(), tt.dsn)
+			if err == nil {
+				t.Fatal("openSQLite() error = nil, want non-nil")
+			}
+			if s != nil {
+				t.Errorf("openSQLite() = %v, want nil", s)
+			}
+		})
+	}
 }

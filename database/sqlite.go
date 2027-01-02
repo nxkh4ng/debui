@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"net/url"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -14,11 +17,23 @@ type sqlite struct {
 
 var _ DB = (*sqlite)(nil)
 
+const (
+	maxOpenConns       = 1
+	defaultBusyTimeout = "5000"
+)
+
 func openSQLite(ctx context.Context, dsn string) (*sqlite, error) {
-	db, err := sql.Open("sqlite", dsn)
+	normalDSN, err := normalizeDSN(dsn)
 	if err != nil {
 		return nil, err
 	}
+
+	db, err := sql.Open("sqlite", normalDSN)
+	if err != nil {
+		return nil, err
+	}
+
+	db.SetMaxOpenConns(maxOpenConns)
 
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -168,12 +183,53 @@ func (s *sqlite) findTableName(ctx context.Context, table string) (string, error
 	var name string
 	err := s.db.QueryRowContext(ctx, query, table).Scan(&name)
 
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrTableNotFound
-	case err != nil:
-		return "", err
-	default:
-		return name, nil
 	}
+	if err != nil {
+		return "", err
+	}
+
+	return name, nil
+}
+
+func normalizeDSN(raw string) (string, error) {
+	base, rawQuery, hasQuery := strings.Cut(raw, "?")
+	if base == "" {
+		return "", errors.New("sqlite DSN is empty")
+	}
+
+	q := url.Values{}
+	if hasQuery {
+		var err error
+		q, err = url.ParseQuery(rawQuery)
+		if err != nil {
+			return "", fmt.Errorf("parse sqlite DSN query: %w", err)
+		}
+	}
+
+	if !hasBusyTimeout(q) {
+		q.Set("_busy_timeout", defaultBusyTimeout)
+	}
+
+	return base + "?" + q.Encode(), nil
+}
+
+func hasBusyTimeout(q url.Values) bool {
+	if q.Get("_busy_timeout") != "" || q.Get("_timeout") != "" {
+		return true
+	}
+
+	for _, p := range q["_pragma"] {
+		name, _, _ := strings.Cut(p, "=")
+		if i := strings.IndexByte(name, '('); i >= 0 {
+			name = name[:i]
+		}
+
+		if strings.EqualFold(strings.TrimSpace(name), "busy_timeout") {
+			return true
+		}
+	}
+
+	return false
 }
