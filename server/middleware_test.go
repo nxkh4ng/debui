@@ -18,7 +18,7 @@ type blockingRowsDB struct {
 func (b *blockingRowsDB) GetTableRows(
 	ctx context.Context,
 	_ string,
-	_ int,
+	_, _ int,
 ) (database.TableRows, error) {
 	<-ctx.Done()
 	return database.TableRows{}, ctx.Err()

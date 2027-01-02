@@ -27,7 +27,17 @@ func TableRows(db database.DB) http.HandlerFunc {
 			limit = n
 		}
 
-		rows, err := db.GetTableRows(r.Context(), table, limit)
+		offset := 0
+		if raw := r.URL.Query().Get("offset"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 0 {
+				writeError(w, "invalid offset", http.StatusBadRequest)
+				return
+			}
+			offset = n
+		}
+
+		rows, err := db.GetTableRows(r.Context(), table, limit, offset)
 		if errors.Is(err, database.ErrTableNotFound) {
 			writeError(w, "table not found", http.StatusNotFound)
 			return

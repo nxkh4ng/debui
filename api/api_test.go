@@ -24,15 +24,17 @@ type fakeDB struct {
 	gotCtx    context.Context
 	gotTable  string
 	gotLimit  int
+	gotOffset int
 }
 
 func (f *fakeDB) GetTableRows(
 	_ context.Context,
 	table string,
-	limit int,
+	limit, offset int,
 ) (database.TableRows, error) {
 	f.gotTable = table
 	f.gotLimit = limit
+	f.gotOffset = offset
 	return f.rows, f.rowsErr
 }
 
@@ -185,7 +187,7 @@ func TestWriteJSONMarshalError(t *testing.T) {
 
 type blockingDB struct{}
 
-func (blockingDB) GetTableRows(context.Context, string, int) (database.TableRows, error) {
+func (blockingDB) GetTableRows(context.Context, string, int, int) (database.TableRows, error) {
 	return database.TableRows{}, nil
 }
 

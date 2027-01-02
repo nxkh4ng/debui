@@ -32,7 +32,7 @@ type TableRows struct {
 type DB interface {
 	ListAllTables(ctx context.Context) ([]string, error)
 	GetTableSchema(ctx context.Context, table string) (TableSchema, error)
-	GetTableRows(ctx context.Context, table string, limit int) (TableRows, error)
+	GetTableRows(ctx context.Context, table string, limit, offset int) (TableRows, error)
 	PingContext(ctx context.Context) error
 	Close() error
 }

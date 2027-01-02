@@ -127,14 +127,33 @@ func (s *sqlite) GetTableSchema(ctx context.Context, table string) (TableSchema,
 	}, nil
 }
 
-func (s *sqlite) GetTableRows(ctx context.Context, table string, limit int) (TableRows, error) {
+func (s *sqlite) GetTableRows(
+	ctx context.Context,
+	table string,
+	limit, offset int,
+) (TableRows, error) {
+	if limit < 1 {
+		return TableRows{}, fmt.Errorf("invalid limit %d", limit)
+	}
+	if offset < 0 {
+		return TableRows{}, fmt.Errorf("invalid offset %d", offset)
+	}
+
 	name, err := s.findTableName(ctx, table)
 	if err != nil {
 		return TableRows{}, err
 	}
 
-	query := "SELECT * FROM " + wrapNameWithQuote(name) + " LIMIT ?"
-	rows, err := s.db.QueryContext(ctx, query, limit)
+	orderBy, err := s.orderByClause(ctx, name)
+	if err != nil {
+		return TableRows{}, err
+	}
+
+	query := fmt.Sprintf(
+		"SELECT * FROM %s ORDER BY %s LIMIT ? OFFSET ?",
+		wrapNameWithQuote(name), orderBy,
+	)
+	rows, err := s.db.QueryContext(ctx, query, limit, offset)
 	if err != nil {
 		return TableRows{}, err
 	}
@@ -191,6 +210,39 @@ func (s *sqlite) findTableName(ctx context.Context, table string) (string, error
 	}
 
 	return name, nil
+}
+
+func (s *sqlite) orderByClause(ctx context.Context, table string) (string, error) {
+	const query = `SELECT name FROM pragma_table_xinfo(?)
+		WHERE pk > 0
+		ORDER BY pk`
+
+	rows, err := s.db.QueryContext(ctx, query, table)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+
+	columns := make([]string, 0)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return "", err
+		}
+		columns = append(columns, name)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+
+	if len(columns) == 0 {
+		return "_rowid_", nil
+	}
+	for i, column := range columns {
+		columns[i] = wrapNameWithQuote(column)
+	}
+
+	return strings.Join(columns, ", "), nil
 }
 
 func normalizeDSN(raw string) (string, error) {
